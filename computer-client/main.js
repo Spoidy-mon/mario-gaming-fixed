@@ -6,7 +6,10 @@ const path = require("path");
 const DEVICE_ID       = 1;   // ← CHANGE THIS per PC (1, 2, 3 …)
 const FIREBASE_DB_URL = `https://mario-gaming-cafe-default-rtdb.asia-southeast1.firebasedatabase.app`;
 const POLL_INTERVAL   = 1500;
-const BAR_HEIGHT      = 44;
+const BAR_HEIGHT      = 44;   // kept for legacy reference
+const BAR_WIDTH       = 56;   // vertical bar width (collapsed peek)
+const BAR_WIDTH_OPEN  = 200;  // vertical bar width (expanded)
+const WARN_SECS       = 600;  // 10 minutes — force-show + highlight
 
 // ── State ─────────────────────────────────────────────────────────────────────
 let tray            = null;
@@ -119,76 +122,174 @@ function buildCountdownBarHTML(timeLeft, isPaused, customerName, sessionDuration
     return [Math.floor(s/3600), Math.floor((s%3600)/60), s%60]
       .map(v => String(v).padStart(2,"0")).join(":");
   };
-  const pct     = Math.min(100, Math.max(0, (timeLeft / dur) * 100));
-  const isLow   = timeLeft > 0 && timeLeft <= (warningAt || 300);
-  const timeStr = fmt(timeLeft);
-  const name    = customerName ? customerName : "";
-  const label   = isPaused ? "⏸ PAUSED" : isLow ? "⚠ LOW TIME" : "▶ SESSION";
-  const barColor  = isPaused ? "#f59e0b" : isLow ? "#ef4444" : "#10b981";
-  const glowColor = isPaused ? "rgba(245,158,11,.4)" : isLow ? "rgba(239,68,68,.5)" : "rgba(16,185,129,.35)";
+  const pct      = Math.min(100, Math.max(0, (timeLeft / dur) * 100));
+  const isLow    = timeLeft > 0 && timeLeft <= (warningAt || 300);
+  const isWarn10 = timeLeft > 0 && timeLeft <= WARN_SECS; // ≤10 min warning
+  const timeStr  = fmt(timeLeft);
+  const name     = customerName ? customerName : "";
+  const label    = isPaused ? "PAUSED" : isLow ? "LOW TIME" : "SESSION";
+  const barColor = isPaused ? "#f59e0b" : (isWarn10 || isLow) ? "#ef4444" : "#10b981";
 
+  // The bar is a narrow vertical strip on the LEFT edge.
+  // It auto-hides (slides off-screen to the left) after 4 seconds of inactivity.
+  // Mouse movement near the left edge (mousemove on document) slides it back in.
+  // When ≤10 min, it force-shows itself and glows orange/red.
   return `<!DOCTYPE html><html><head><meta charset="UTF-8">
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@600;700&display=swap');
   *{margin:0;padding:0;box-sizing:border-box}
-  html,body{width:100%;height:${BAR_HEIGHT}px;background:transparent;overflow:hidden;-webkit-app-region:no-drag;user-select:none}
+  html,body{
+    width:${BAR_WIDTH_OPEN}px;height:100vh;
+    background:transparent;overflow:hidden;
+    -webkit-app-region:no-drag;user-select:none;
+  }
+  /* Outer wrapper handles the slide transform */
+  #slider{
+    position:fixed;top:0;left:0;
+    width:${BAR_WIDTH_OPEN}px;height:100vh;
+    transform:translateX(calc(-${BAR_WIDTH_OPEN}px + ${BAR_WIDTH}px));
+    transition:transform .35s cubic-bezier(.4,0,.2,1);
+    z-index:9999;
+  }
+  #slider.visible{ transform:translateX(0); }
   .bar{
-    width:100%;height:${BAR_HEIGHT}px;
-    background:rgba(5,10,20,0.92);
-    backdrop-filter:blur(16px);
-    border-bottom:1px solid rgba(255,255,255,0.07);
-    display:flex;align-items:center;padding:0 16px;gap:10px;
-    box-shadow:0 2px 24px rgba(0,0,0,.6);
+    width:100%;height:100%;
+    background:rgba(5,10,20,0.93);
+    backdrop-filter:blur(18px);
+    border-right:1px solid rgba(255,255,255,0.07);
+    box-shadow:4px 0 32px rgba(0,0,0,.6);
+    display:flex;flex-direction:column;align-items:center;
+    padding:20px 0 16px;gap:0;
     position:relative;overflow:hidden;
   }
-  #progress{
-    position:absolute;bottom:0;left:0;height:2px;
+  /* Accent glow strip on the right edge */
+  .bar::after{
+    content:'';position:absolute;top:0;right:0;width:2px;height:100%;
     background:var(--bc,#10b981);
-    box-shadow:0 0 8px var(--gc,rgba(16,185,129,.35));
-    transition:width 1s linear,background .4s;
+    box-shadow:0 0 12px var(--gc,rgba(16,185,129,.5));
+    transition:background .4s,box-shadow .4s;
+  }
+  /* Progress fill from top */
+  #progress{
+    position:absolute;top:0;left:0;width:100%;
+    background:var(--bc,#10b981);opacity:.12;
+    transition:height 1s linear,background .4s;
+    pointer-events:none;
   }
   .dot{
-    width:8px;height:8px;border-radius:50%;
+    width:10px;height:10px;border-radius:50%;
     background:var(--bc,#10b981);
-    box-shadow:0 0 8px var(--gc,rgba(16,185,129,.35));
-    flex-shrink:0;
+    box-shadow:0 0 10px var(--gc,rgba(16,185,129,.5));
+    flex-shrink:0;margin-bottom:10px;
   }
   .dot.pulse{animation:pulse 2s infinite}
   @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.7)}}
-  .label{font-family:'Rajdhani',sans-serif;font-size:11px;font-weight:700;color:var(--bc,#10b981);letter-spacing:1.5px;text-transform:uppercase;flex-shrink:0;opacity:.9}
-  .time{font-family:'Share Tech Mono',monospace;font-size:22px;font-weight:700;color:#fff;letter-spacing:2px;line-height:1;transition:color .3s}
-  .time.blink{animation:blink 1s step-start infinite}
-  @keyframes blink{50%{opacity:.4}}
-  .name{font-family:'Rajdhani',sans-serif;font-size:13px;font-weight:600;color:rgba(255,255,255,.4);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:180px}
-  .addtime-flash{
-    font-family:'Rajdhani',sans-serif;font-size:12px;font-weight:700;
-    color:#10b981;background:rgba(16,185,129,.15);border:1px solid rgba(16,185,129,.3);
-    padding:2px 10px;border-radius:20px;
-    animation:flashin .4s ease;
-    display:none;
+  .label{
+    font-family:'Rajdhani',sans-serif;font-size:9px;font-weight:700;
+    color:var(--bc,#10b981);letter-spacing:1.8px;text-transform:uppercase;
+    writing-mode:vertical-lr;transform:rotate(180deg);
+    opacity:.85;margin-bottom:14px;flex-shrink:0;
   }
-  @keyframes flashin{from{opacity:0;transform:scale(.8)}to{opacity:1;transform:scale(1)}}
+  .time{
+    font-family:'Share Tech Mono',monospace;font-size:13px;font-weight:700;
+    color:#fff;letter-spacing:1px;line-height:1;
+    writing-mode:vertical-lr;transform:rotate(180deg);
+    transition:color .3s;flex-shrink:0;margin-bottom:12px;
+  }
+  .time.blink{animation:blink 1s step-start infinite}
+  @keyframes blink{50%{opacity:.35}}
+  .name{
+    font-family:'Rajdhani',sans-serif;font-size:10px;font-weight:600;
+    color:rgba(255,255,255,.35);
+    writing-mode:vertical-lr;transform:rotate(180deg);
+    overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+    max-height:120px;flex-shrink:0;margin-bottom:12px;
+  }
+  .addtime-flash{
+    font-family:'Rajdhani',sans-serif;font-size:10px;font-weight:700;
+    color:#10b981;background:rgba(16,185,129,.15);
+    border:1px solid rgba(16,185,129,.3);
+    padding:4px 6px;border-radius:12px;
+    writing-mode:vertical-lr;transform:rotate(180deg);
+    animation:flashin .4s ease;display:none;
+  }
+  @keyframes flashin{from{opacity:0;transform:rotate(180deg) scale(.8)}to{opacity:1;transform:rotate(180deg) scale(1)}}
   .addtime-flash.show{display:block}
-  .low-warn{font-family:'Rajdhani',sans-serif;font-size:11px;font-weight:700;color:#ef4444;letter-spacing:.5px;animation:blink 1s step-start infinite}
-  .pcid{margin-left:auto;font-family:'Rajdhani',sans-serif;font-size:11px;font-weight:700;color:rgba(255,255,255,.15);letter-spacing:1px;flex-shrink:0}
+  .low-warn{
+    font-family:'Rajdhani',sans-serif;font-size:9px;font-weight:700;
+    color:#ef4444;letter-spacing:.5px;
+    writing-mode:vertical-lr;transform:rotate(180deg);
+    animation:blink 1s step-start infinite;
+    margin-bottom:8px;
+  }
+  .pcid{
+    margin-top:auto;
+    font-family:'Rajdhani',sans-serif;font-size:9px;font-weight:700;
+    color:rgba(255,255,255,.12);letter-spacing:1px;flex-shrink:0;
+    writing-mode:vertical-lr;transform:rotate(180deg);
+  }
+  /* Warning state — orange glow pulse on bar bg */
+  #slider.warning .bar{
+    background:rgba(20,6,4,0.95);
+  }
+  #slider.warning .bar::after{
+    animation:warn-glow 1.4s ease-in-out infinite;
+  }
+  @keyframes warn-glow{
+    0%,100%{box-shadow:0 0 8px rgba(239,68,68,.4)}
+    50%{box-shadow:0 0 28px rgba(239,68,68,.95)}
+  }
 </style>
 </head><body>
-<div class="bar">
-  <div id="progress" style="width:${pct}%"></div>
-  <div class="dot ${!isPaused && !isLow ? "pulse" : ""}" id="dot"></div>
-  <div class="label" id="label">${label}</div>
-  <div class="time ${isLow && !isPaused ? "blink" : ""}" id="time">${timeStr}</div>
-  <div class="name" id="name">${name}</div>
-  <div class="addtime-flash" id="flash"></div>
-  ${isLow && !isPaused ? `<div class="low-warn">ADD TIME NOW</div>` : `<div id="lowwarn" style="display:none" class="low-warn">ADD TIME NOW</div>`}
-  <div class="pcid">PC-0${DEVICE_ID}</div>
+<div id="slider">
+  <div class="bar">
+    <div id="progress" style="height:${pct}%"></div>
+    <div class="dot ${!isPaused && !isLow ? "pulse" : ""}" id="dot"></div>
+    <div class="label" id="label">${label}</div>
+    <div class="time ${isLow && !isPaused ? "blink" : ""}" id="time">${timeStr}</div>
+    <div class="name" id="name">${name}</div>
+    <div class="addtime-flash" id="flash"></div>
+    ${isLow && !isPaused ? `<div class="low-warn">ADD TIME</div>` : `<div id="lowwarn" style="display:none" class="low-warn">ADD TIME</div>`}
+    <div class="pcid">PC-0${DEVICE_ID}</div>
+  </div>
 </div>
 <script>
   let t         = ${timeLeft};
   let paused    = ${isPaused ? "true" : "false"};
   let sessdur   = ${dur};
-  const WARN_AT = ${warningAt || 300};
+  const WARN_AT   = ${warningAt || 300};   // low-time threshold (default 5 min)
+  const FORCE_AT  = ${WARN_SECS};          // force-show + highlight at 10 min
+  const HIDE_DELAY = 4000;                 // auto-hide after 4 s inactivity
 
+  const slider  = document.getElementById("slider");
+  let hideTimer = null;
+
+  // ── Visibility helpers ────────────────────────────────────────────────────
+  function showBar(temporary) {
+    slider.classList.add("visible");
+    if(temporary) scheduleHide();
+  }
+  function hideBar() {
+    // Never hide when in warning/forced state
+    if(slider.classList.contains("warning")) return;
+    slider.classList.remove("visible");
+  }
+  function scheduleHide() {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(hideBar, HIDE_DELAY);
+  }
+
+  // Show on load briefly, then hide
+  showBar(true);
+
+  // Mouse near left edge (within 60px) → slide in
+  document.addEventListener("mousemove", e => {
+    if(e.clientX < 60 || slider.classList.contains("visible")) {
+      showBar(e.clientX >= 60); // if cursor leaves edge zone, start hide timer
+    }
+  });
+
+  // ── State renderer ────────────────────────────────────────────────────────
   function fmt(s){
     if(!s||s<=0) return "00:00:00";
     return [Math.floor(s/3600),Math.floor((s%3600)/60),s%60]
@@ -196,70 +297,66 @@ function buildCountdownBarHTML(timeLeft, isPaused, customerName, sessionDuration
   }
 
   function applyState(){
-    const isLow  = t > 0 && t <= WARN_AT;
-    const bc     = paused ? "#f59e0b" : isLow ? "#ef4444" : "#10b981";
-    const gc     = paused ? "rgba(245,158,11,.4)" : isLow ? "rgba(239,68,68,.5)" : "rgba(16,185,129,.35)";
-    const pct    = Math.min(100, Math.max(0, (t / sessdur) * 100));
-    const lbl    = paused ? "⏸ PAUSED" : isLow ? "⚠ LOW TIME" : "▶ SESSION";
+    const isLow    = t > 0 && t <= WARN_AT;
+    const isWarn10 = t > 0 && t <= FORCE_AT;
+    const bc  = paused ? "#f59e0b" : (isWarn10||isLow) ? "#ef4444" : "#10b981";
+    const gc  = paused ? "rgba(245,158,11,.4)" : (isWarn10||isLow) ? "rgba(239,68,68,.6)" : "rgba(16,185,129,.4)";
+    const pct = Math.min(100, Math.max(0, (t / sessdur) * 100));
+    const lbl = paused ? "PAUSED" : isLow ? "LOW TIME" : "SESSION";
 
     document.documentElement.style.setProperty("--bc", bc);
     document.documentElement.style.setProperty("--gc", gc);
-    document.getElementById("progress").style.width = pct + "%";
+    document.getElementById("progress").style.height = pct + "%";
     document.getElementById("time").textContent = fmt(t);
-    document.getElementById("time").style.color = isLow ? "#ef4444" : paused ? "#f59e0b" : "#fff";
-    document.getElementById("time").classList.toggle("blink", isLow && !paused);
+    document.getElementById("time").style.color = (isWarn10||isLow) ? "#ef4444" : paused ? "#f59e0b" : "#fff";
+    document.getElementById("time").classList.toggle("blink", (isWarn10||isLow) && !paused);
     document.getElementById("label").textContent = lbl;
     document.getElementById("label").style.color = bc;
     document.getElementById("dot").style.background = bc;
+    document.getElementById("dot").style.boxShadow = "0 0 10px " + gc;
 
     const lw = document.getElementById("lowwarn");
     if(lw) lw.style.display = (isLow && !paused) ? "block" : "none";
+
+    // Force-show + warning glow when ≤10 min
+    if(isWarn10 && !paused){
+      slider.classList.add("warning");
+      showBar(false);            // show permanently (no auto-hide)
+      clearTimeout(hideTimer);   // cancel any pending hide
+    } else {
+      slider.classList.remove("warning");
+    }
   }
 
-  // ── Timer sync from main process ──────────────────────────────────────────
-  // Main process sends this every ~1.5s (pollStatus interval).
-  // TIMER FREEZE FIX: Firebase writes time_remaining only every 10s, so the
-  // polled value is almost always stale. We DO NOT blindly overwrite the local
-  // countdown 't' on every poll — that was causing the freeze under 5 minutes.
-  // We only accept the Firebase value when the difference is > 5s, which
-  // indicates a real external event (manager added/reduced time).
-  // Pause state, name, and colors always update immediately regardless.
+  // ── IPC from main process ─────────────────────────────────────────────────
   if(window.barApi) {
     window.barApi.onUpdate(data => {
-      const prevT = t;
-      const diff  = data.timeLeft - t;
-
-      // Only resync clock on significant external changes (add/reduce time).
-      // Small drift (≤5s) is ignored — our local setInterval is the source of truth.
-      if(Math.abs(diff) > 5) {
-        t = data.timeLeft;
-      }
+      const diff = data.timeLeft - t;
+      if(Math.abs(diff) > 5) t = data.timeLeft;
 
       paused  = data.isPaused;
       sessdur = data.sessionDuration || sessdur;
       if(data.customerName !== undefined)
         document.getElementById("name").textContent = data.customerName;
 
-      // Flash "+Xmin" or "-Xmin" when time changes
-      if(Math.abs(diff) > 30) {  // more than 30s change = add/reduce time action
+      // Flash "+Xmin" / "-Xmin" badge
+      if(Math.abs(diff) > 30) {
         const flash = document.getElementById("flash");
-        flash.textContent = diff > 0 ? "+" + Math.round(diff/60) + "min ✓" : Math.round(diff/60) + "min";
-        flash.style.color = diff > 0 ? "#10b981" : "#ef4444";
+        flash.textContent = diff > 0 ? "+" + Math.round(diff/60) + "m ✓" : Math.round(diff/60) + "m";
+        flash.style.color       = diff > 0 ? "#10b981" : "#ef4444";
         flash.style.borderColor = diff > 0 ? "rgba(16,185,129,.3)" : "rgba(239,68,68,.3)";
         flash.style.background  = diff > 0 ? "rgba(16,185,129,.12)" : "rgba(239,68,68,.12)";
         flash.classList.add("show");
+        showBar(true); // flash event makes bar visible briefly
         setTimeout(() => flash.classList.remove("show"), 2500);
       }
       applyState();
     });
   }
 
-  // Local countdown — ticks every second
+  // Local countdown
   setInterval(() => {
-    if(!paused && t > 0) {
-      t--;
-      applyState();
-    }
+    if(!paused && t > 0){ t--; applyState(); }
   }, 1000);
 
   applyState();
@@ -289,17 +386,17 @@ function showCountdownBar(timeLeft, isPaused, customerName, sessionDuration) {
   const html = buildCountdownBarHTML(timeLeft, isPaused, customerName, sessionDuration, warningAt);
 
   countdownBar = new BrowserWindow({
-    width:       d.w,
-    height:      BAR_HEIGHT,
-    x:           d.x,
-    y:           d.y,       // top of screen — change to d.y + d.h - BAR_HEIGHT for bottom
+    width:       BAR_WIDTH_OPEN,   // wide enough for the expanded panel
+    height:      d.h,              // full-screen height, left edge
+    x:           d.x,              // flush to left edge
+    y:           d.y,
     frame:       false,
     transparent: true,
     alwaysOnTop: true,
     skipTaskbar: true,
     resizable:   false,
     movable:     false,
-    focusable:   false,     // never steals focus
+    focusable:   false,            // never steals focus
     hasShadow:   false,
     webPreferences: {
       nodeIntegration: false,
@@ -308,7 +405,9 @@ function showCountdownBar(timeLeft, isPaused, customerName, sessionDuration) {
     },
   });
 
-  countdownBar.setIgnoreMouseEvents(true); // clicks pass through
+  // Allow mouse events — the renderer handles hover-to-reveal;
+  // pass-through is managed per-region inside the HTML.
+  countdownBar.setIgnoreMouseEvents(false);
   countdownBar.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   keepOnTop(countdownBar);
 

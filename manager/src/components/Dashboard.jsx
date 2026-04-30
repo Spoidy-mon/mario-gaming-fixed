@@ -32,25 +32,82 @@ function PaymentStatusBadge({ status }) {
   return <span className={`pay-status-badge ${info.cls}`}>{info.label}</span>;
 }
 
-// ── Quick Start Modal ─────────────────────────────────────────────────────────
+// ── Quick Start (Trial) Modal ──────────────────────────────────────────────────
+const TRIAL_DURATION_MIN = 10; // fixed trial: 10–15 min, use 10 as default
+const TRIAL_COST_INR    = 30;
+
 function QuickStartModal({ dev, devType, onConfirm, onCancel }) {
   const [name, setName] = useState("");
   const label = devType === "ps5" ? `PS5 #${dev.slot}` : dev.name;
   return (
     <div className="modal-overlay" onClick={onCancel}>
-      <div className="modal" onClick={e=>e.stopPropagation()} style={{maxWidth:360}}>
-        <h3>⚡ Quick Start — {label}</h3>
-        <p style={{fontSize:13,color:"var(--text-muted)",margin:"8px 0 14px"}}>
-          Just enter the player's name. You can add time, payment & details after.
-        </p>
-        <input className="input-name player-name-big" placeholder="Player Name *"
-          value={name} onChange={e=>setName(e.target.value)}
-          onKeyDown={e=>e.key==="Enter"&&name.trim()&&onConfirm(name.trim())}
-          autoFocus />
-        <div className="form-actions" style={{marginTop:14}}>
-          <button className="btn btn-start" onClick={()=>name.trim()&&onConfirm(name.trim())}
-            disabled={!name.trim()}>⚡ Quick Start</button>
-          <button className="btn btn-secondary" onClick={onCancel}>Cancel</button>
+      <div className="modal" onClick={e=>e.stopPropagation()} style={{maxWidth:380}}>
+        {/* Trial badge */}
+        <div style={{
+          background:"linear-gradient(135deg,#f59e0b,#ef4444)",
+          borderRadius:"10px 10px 0 0",
+          padding:"8px 16px",
+          display:"flex", alignItems:"center", gap:8,
+          marginTop:-1,
+        }}>
+          <span style={{fontSize:18}}>⚡</span>
+          <span style={{fontWeight:700,color:"#fff",fontSize:14,letterSpacing:0.5}}>
+            TRIAL SESSION
+          </span>
+          <span style={{
+            background:"rgba(255,255,255,0.25)", borderRadius:6,
+            padding:"2px 8px", fontSize:12, color:"#fff", marginLeft:"auto",
+          }}>
+            10–15 min · ₹{TRIAL_COST_INR}
+          </span>
+        </div>
+
+        <div style={{padding:"16px 20px 20px"}}>
+          <h3 style={{margin:"0 0 4px"}}>⚡ Quick Start (Trial) — {label}</h3>
+          <p style={{fontSize:13,color:"var(--text-muted)",margin:"6px 0 14px"}}>
+            Fixed trial: <strong>10–15 minutes</strong> at a flat rate of{" "}
+            <strong style={{color:"var(--yellow)"}}>₹{TRIAL_COST_INR}</strong>.
+            Session starts instantly — no extra steps needed.
+          </p>
+
+          {/* Fixed duration display (disabled / informational) */}
+          <div style={{
+            background:"var(--bg-card)",
+            border:"1px solid var(--border)",
+            borderRadius:8, padding:"10px 14px",
+            marginBottom:14,
+            display:"flex", alignItems:"center", gap:10,
+          }}>
+            <span style={{fontSize:20}}>⏱</span>
+            <div>
+              <div style={{fontSize:13,color:"var(--text-muted)"}}>Duration (fixed)</div>
+              <div style={{fontWeight:700,fontSize:15}}>10–15 minutes · ₹{TRIAL_COST_INR}</div>
+            </div>
+            <span style={{
+              marginLeft:"auto", background:"var(--yellow)", color:"#000",
+              borderRadius:6, padding:"2px 8px", fontSize:11, fontWeight:700,
+            }}>TRIAL</span>
+          </div>
+
+          <input
+            className="input-name player-name-big"
+            placeholder="Player Name (optional)"
+            value={name}
+            onChange={e=>setName(e.target.value)}
+            onKeyDown={e=>e.key==="Enter"&&onConfirm(name.trim()||"Guest")}
+            autoFocus
+          />
+
+          <div className="form-actions" style={{marginTop:14}}>
+            <button
+              className="btn btn-start"
+              style={{flex:1, background:"linear-gradient(135deg,#f59e0b,#ef4444)"}}
+              onClick={()=>onConfirm(name.trim()||"Guest")}
+            >
+              ⚡ Start Trial Now
+            </button>
+            <button className="btn btn-secondary" onClick={onCancel}>Cancel</button>
+          </div>
         </div>
       </div>
     </div>
@@ -430,7 +487,7 @@ function SessionCard({ dev, devType, settings, onStart, onQuickStart, onAddTime,
   return (
     <>
       {modal==="quick" && <QuickStartModal dev={dev} devType={devType}
-        onConfirm={name=>{onQuickStart(devId,name);setModal(null);}}
+        onConfirm={name=>{onQuickStart(devId,name,TRIAL_DURATION_MIN);setModal(null);}}
         onCancel={()=>setModal(null)} />}
       {modal==="full" && <FullStartModal dev={dev} devType={devType} settings={settings}
         onConfirm={d=>{onStart(devId,d);setModal(null);}}
@@ -517,7 +574,7 @@ function SessionCard({ dev, devType, settings, onStart, onQuickStart, onAddTime,
         <div className="pc-controls">
           {dev.status==="online"&&(
             <div className="start-btn-row">
-              <button className="btn btn-start" style={{flex:1}} onClick={()=>setModal("quick")}>⚡ Quick Start</button>
+              <button className="btn btn-start" style={{flex:1, background:"linear-gradient(135deg,#f59e0b,#ef4444)"}} onClick={()=>setModal("quick")}>⚡ Quick Start (Trial)</button>
               <button className="btn btn-secondary" style={{flex:1}} onClick={()=>setModal("full")}>📋 Full Start</button>
             </div>
           )}

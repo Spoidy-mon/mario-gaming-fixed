@@ -53,6 +53,9 @@ export async function quickStartSession(pcId, customerName, durationMinutes = 60
   const durationSec    = (durationMinutes || 60) * 60;
   // Calculate price from duration so dues shows correct amount immediately
   const sessionPrice   = priceForSeconds(durationSec, settings?.pricing);
+  // session_end_time: absolute epoch ms when session will expire.
+  // Client reads this for server-anchored countdown — survives reloads.
+  const sessionEndTime = sessionStart + (durationSec * 1000);
 
   await update(ref(db, `pcs/${pcId}`), {
     status:           "active",
@@ -61,6 +64,7 @@ export async function quickStartSession(pcId, customerName, durationMinutes = 60
     paid_seconds:     durationSec,
     free_seconds:     0,
     session_start:    sessionStart,
+    session_end_time: sessionEndTime,   // ← server-anchored end timestamp
     is_paused:        false,
     customer_name:    customerName || "",
     customer_phone:   "",
@@ -106,6 +110,7 @@ export async function startSession(pcId, durationSeconds, customer, paymentInfo,
   const totalPaid = cashAmt + upiAmt;
   const totalDue  = paymentInfo?.amount || totalPaid;
   const payStatus = totalPaid >= totalDue ? "paid" : totalPaid > 0 ? "partial" : "pending";
+  const sessionEndTime = sessionStart + (totalSeconds * 1000); // server-anchored end
 
   await update(ref(db, `pcs/${pcId}`), {
     status:           "active",
@@ -114,6 +119,7 @@ export async function startSession(pcId, durationSeconds, customer, paymentInfo,
     free_seconds:     freeMinutes * 60,
     session_duration: totalSeconds,
     session_start:    sessionStart,
+    session_end_time: sessionEndTime,   // ← server-anchored end timestamp
     is_paused:        false,
     customer_name:    info.name    || "",
     customer_phone:   info.phone   || "",
@@ -241,6 +247,8 @@ export async function addTime(pcId, seconds, settings = {}) {
     pc.session_duration = (pc.session_duration || 0) + seconds;
     pc.paid_seconds     = (pc.paid_seconds     || 0) + seconds;
     pc.extra_charges    = round2((pc.extra_charges || 0) + addPrice);
+    // Extend the server-anchored end time so client countdown stays accurate
+    pc.session_end_time = (pc.session_end_time || Date.now()) + (seconds * 1000);
     // BUG FIX: base total on payment_amount (session price) + all extra charges
     // This avoids the bug where total_charge=0 after quickStart
     const baseCharge    = pc.payment_amount || pc.total_charge || 0;
